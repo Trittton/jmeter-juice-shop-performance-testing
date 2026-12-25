@@ -1,0 +1,42 @@
+{
+  "load": {
+    "purpose": "Pass or fail: the agreed targets under the expected number of users",
+    "runs": [
+      {
+        "users": 25,
+        "rampUp": 15,
+        "duration": 75
+      }
+    ],
+    "targets": {
+      "p95Ms": 800,
+      "errorPercent": 1,
+      "requestsPerSecond": 10
+    }
+  },
+  "capacity": {
+    "purpose": "Exploration: how response times change as users are added. No targets",
+    "runs": [
+      {
+        "users": 50,
+        "rampUp": 10,
+        "duration": 40
+      },
+      {
+        "users": 100,
+        "rampUp": 10,
+        "duration": 40
+      },
+      {
+        "users": 200,
+        "rampUp": 10,
+        "duration": 40
+      },
+      {
+        "users": 400,
+        "rampUp": 10,
+        "duration": 40
+      }
+    ]
+  }
+}

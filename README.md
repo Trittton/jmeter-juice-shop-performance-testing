@@ -1,332 +1,73 @@
-# OWASP Juice Shop Performance Testing Framework
+# Load tests with enforced targets
 
-[![Performance Tests](https://github.com/Trittton/jmeter-juice-shop-performance-testing/actions/workflows/performance-ci.yml/badge.svg)](https://github.com/Trittton/jmeter-juice-shop-performance-testing/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![JMeter](https://img.shields.io/badge/JMeter-5.6.3-orange)](https://jmeter.apache.org/)
-[![Java](https://img.shields.io/badge/Java-17-red)](https://openjdk.org/)
-[![Live Report](https://img.shields.io/badge/Report-Live-green)](https://trittton.github.io/jmeter-juice-shop-performance-testing/)
+[![Load test](https://github.com/Trittton/jmeter-juice-shop-performance-testing/actions/workflows/load-test.yml/badge.svg)](https://github.com/Trittton/jmeter-juice-shop-performance-testing/actions/workflows/load-test.yml)
 
-Performance testing framework for the [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) using **Apache JMeter + GitHub Actions**.
+A JMeter test of a shopper's journey through [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) 20.5.0. The run fails when a target is missed, and it only accepts a shop that runs on the same machine.
 
-## Live Test Report
+**[Latest JMeter dashboard](https://trittton.github.io/jmeter-juice-shop-performance-testing/)** from CI
 
-View the latest automated test results: [**Live Dashboard**](https://trittton.github.io/jmeter-juice-shop-performance-testing/)
+## The question and the targets
 
-*Reports auto-update after each test run*
+Can the shop serve 25 shoppers at the same time, each pausing 1 to 3 seconds between steps?
 
----
+| Target              | Limit    |
+| ------------------- | -------- |
+| P95 response time   | â‰¤ 800 ms |
+| Failed requests     | â‰¤ 1 %    |
+| Requests per second | â‰¥ 10     |
 
-## Overview
+Each virtual user registers once and then repeats: home page, search, log in, add a product, view the basket, remove the product. The pass/fail checks use unrounded measurements after ramp-up. The JMeter dashboard includes ramp-up, so its aggregate numbers can differ from the CI summary.
 
-This framework validates performance characteristics of the OWASP Juice Shop e-commerce application through automated load, stress, spike, and endurance testing.
+## Results
 
-**Target Application:** [https://preview.owasp-juice.shop/](https://preview.owasp-juice.shop/)
+Measured on 24 December 2026 on one laptop (Ryzen 7 7435HS, 32 GB) that ran both JMeter and the shop.
 
-### Features
-- 4 performance test types (Load, Stress, Spike, Endurance)
-- Realistic e-commerce user journey simulation
-- Dynamic user registration (unique credentials per thread)
-- CI/CD integration with GitHub Actions
-- Automated HTML dashboard generation
-- Configurable test parameters
-- Performance threshold validation
+**The targets are met, and the result repeats.** Two `load` runs with 25 users, 60 seconds each after the ramp-up:
 
-## Test Metrics
+| Run | Requests | Per second | Failed | P50   | P95   | P99   |
+| --- | -------- | ---------- | ------ | ----- | ----- | ----- |
+| 1   | 713      | 11.9       | 0 %    | 12 ms | 46 ms | 80 ms |
+| 2   | 699      | 11.7       | 0 %    | 12 ms | 46 ms | 74 ms |
 
-- **4 Test Types** covering different performance scenarios
-- **5 User Journey Steps** (Home → Search → Register → Login → Add to Basket)
-- **Response Time SLA**: P95 ≤ 800ms
-- **Error Rate SLA**: ≤ 1%
-- **Throughput Target**: ≥ 10 RPS
-- **Automated Execution**: Weekly on Monday at 6 AM UTC + manual trigger
+**Peak observed throughput on this machine was 55.1 requests per second.** The `capacity` profile adds users step by step, 30 seconds per step:
 
-## Technology Stack
+| Users | Per second | Failed | P50      | P95       |
+| ----- | ---------- | ------ | -------- | --------- |
+| 50    | 23.1       | 0 %    | 16 ms    | 65 ms     |
+| 100   | 44.8       | 0 %    | 27 ms    | 150 ms    |
+| 200   | 55.1       | 0 %    | 1,181 ms | 3,343 ms  |
+| 400   | 46.6       | 0 %    | 4,798 ms | 12,359 ms |
 
-- **Test Tool**: Apache JMeter 5.6.3
-- **Runtime**: Java 17 (Temurin)
-- **CI/CD**: GitHub Actions
-- **Reporting**: JMeter HTML Dashboard + GitHub Pages
-- **Dynamic Data**: Groovy JSR223 PreProcessor
-- **Correlation**: JSON Extractors (JWT, Basket ID)
+Up to 100 users, twice the users give twice the throughput. At 200 users, throughput grows much more slowly and P95 exceeds three seconds. The generator and the shop shared a machine, so these results cannot isolate the bottleneck. No request fails at that point, so a test that only counted errors would call 400 users a success.
 
----
+## What my first version got wrong
 
-## Prerequisites
+An earlier run missed its performance targets. Reviewing the raw data exposed three problems with the test setup.
 
-- **JMeter 5.6.3** (for local execution)
-- **Java 17+** runtime
-- **Git** for repository management
+**Part of the errors came from the script.** All HTTP 500 responses were on "Add to basket". The script put a random one of nine products into the same basket on every pass and never removed it. Juice Shop answers a second add of the same product with HTTP 500, also when there is only one user. Returning 500 there is a defect of the shop, but it has nothing to do with load. The journey now removes the product, so every pass starts with the same state.
 
----
+**Most of the rest came from a server I did not control.** The test used the public demo site, which dropped 26 of 208 connections. I cannot tell whether that was load, a rate limit or the network, and a public demo should not receive load tests at all. The shop now runs next to the test, and `run.mjs` refuses any other address.
 
-## Installation
+**The throughput target could not be reached.** With 10 users who wait 2 seconds on average before each request, the most the test can send is 10 / 2 = 5 requests per second, however fast the server is. The target was 10. I kept the target and raised the number of users to 25, which gives a ceiling of 12.5.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Trittton/jmeter-juice-shop-performance-testing.git
-   cd jmeter-juice-shop-performance-testing
-   ```
+**A missed target did not fail the build.** It only printed a warning. Now it ends with exit code 1.
 
-2. Verify JMeter installation:
-   ```bash
-   jmeter --version
-   ```
+## Run it
 
-3. Run a test locally:
-   ```bash
-   jmeter -n -t ./tests/juice_shop_load.jmx -l ./results/log.jtl -e -o ./results/dashboard/
-   ```
+You need Java 17 or newer, Node 20 or newer, [JMeter 5.6.3](https://jmeter.apache.org/download_jmeter.cgi) and Docker.
 
----
-
-## Repository Structure
-
-```
-/
-├── .github/workflows/
-│   └── performance-ci.yml        # CI/CD pipeline with test type selection
-├── data/
-│   ├── users.csv                 # Legacy credentials (not used)
-│   └── search_terms.csv          # Product search parameters
-├── docs/
-│   └── performance-plan.md       # Test strategy document
-├── results/
-│   └── .gitkeep                  # Placeholder (results not committed)
-├── tests/
-│   ├── juice_shop_load.jmx       # Load Test - normal conditions
-│   ├── juice_shop_stress.jmx     # Stress Test - find breaking point
-│   ├── juice_shop_spike.jmx      # Spike Test - sudden traffic surge
-│   └── juice_shop_endurance.jmx  # Endurance Test - long-running stability
-└── README.md                     # This file
-```
-
----
-
-## Usage
-
-### Run Load Test (Normal Conditions)
 ```bash
-jmeter -n -t ./tests/juice_shop_load.jmx -l ./results/log.jtl -e -o ./results/dashboard/
+node --test scripts/metrics.test.mjs
+docker run --rm -d -p 127.0.0.1:3000:3000 bkimminich/juice-shop:v20.5.0
+export JMETER_HOME=/path/to/apache-jmeter-5.6.3
+node scripts/run.mjs load        # about 80 seconds, has targets
+node scripts/run.mjs capacity    # about 3 minutes, no targets
 ```
 
-### Run Stress Test (Find Breaking Point)
-```bash
-jmeter -n -t ./tests/juice_shop_stress.jmx -l ./results/log.jtl -e -o ./results/dashboard/
-```
+The numbers and the JMeter dashboard are written to `results/`. User counts, durations and targets are in [`profiles.json`](profiles.json). The plan is [`tests/shopper-journey.jmx`](tests/shopper-journey.jmx) and opens in the JMeter GUI.
 
-### Run Spike Test (Sudden Traffic Surge)
-```bash
-jmeter -n -t ./tests/juice_shop_spike.jmx -l ./results/log.jtl -e -o ./results/dashboard/
-```
+## Limits
 
-### Run Endurance Test (Long-Running Stability)
-```bash
-jmeter -n -t ./tests/juice_shop_endurance.jmx -l ./results/log.jtl -e -o ./results/dashboard/
-```
-
-### Custom Parameters
-Override default values via command-line properties:
-```bash
-jmeter -n -t ./tests/juice_shop_load.jmx \
-  -JTHREAD_COUNT=20 \
-  -JDURATION=600 \
-  -JRAMP_UP=60 \
-  -l ./results/log.jtl -e -o ./results/dashboard/
-```
-
----
-
-## Test Coverage
-
-| Test Type | Purpose | Default Users | Duration |
-|-----------|---------|---------------|----------|
-| **Load** | Validate normal conditions | 10 | 5 min |
-| **Stress** | Find breaking point | 50 | 5 min |
-| **Spike** | Test sudden surges | 5→30→5 | 2.5 min |
-| **Endurance** | Detect memory leaks | 5 | 1 hour |
-
-### User Journey Steps
-
-| Step | Action | Endpoint | Method |
-|------|--------|----------|--------|
-| 1 | Visit Home Page | `/` | GET |
-| 2 | Search for Product | `/rest/products/search?q={term}` | GET |
-| 3 | Register User (once) | `/api/Users` | POST |
-| 4 | Login to Account | `/rest/user/login` | POST |
-| 5 | Add Item to Basket | `/api/BasketItems` | POST |
-
-> **Note:** User registration generates unique credentials per virtual user to avoid conflicts.
-
----
-
-## Reports
-
-After running tests, HTML reports are generated in:
-```
-results/dashboard/index.html
-```
-
-Open in browser to view:
-- Response time graphs
-- Throughput statistics
-- Error analysis
-- Request/response details
-
-**CI Reports:** Available as artifacts in GitHub Actions workflow runs (retained for 30 days).
-
----
-
-## CI/CD
-
-Tests run automatically on:
-- **Scheduled**: Weekly on Monday at 6 AM UTC
-- **Manual**: Trigger via workflow_dispatch
-
-**Manual trigger:** Go to Actions → JMeter Performance Tests → Run workflow
-
-### Running via GitHub Actions
-
-1. Navigate to **Actions** tab in GitHub
-2. Select **JMeter Performance Tests** workflow
-3. Click **Run workflow**
-4. Configure parameters:
-   - **Test Type**: load, stress, spike, or endurance
-   - **Thread Count**: Number of virtual users
-   - **Ramp-up Period**: Seconds to reach full load
-   - **Duration**: Test duration in seconds
-5. Download artifacts after completion
-
-### Viewing Results
-
-After workflow completion:
-1. Click on the completed workflow run
-2. View **Summary** section for quick metrics
-3. Scroll to **Artifacts** section
-4. Download `jmeter-{test_type}-results-{run_number}`
-5. Extract and open `dashboard/index.html` in browser
-
----
-
-## Configuration
-
-### User Defined Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BASE_URL` | preview.owasp-juice.shop | Target server hostname |
-| `PROTOCOL` | https | HTTP protocol |
-| `THREAD_COUNT` | 10 | Number of virtual users |
-| `RAMP_UP` | 30 | Ramp-up period (seconds) |
-| `DURATION` | 300 | Test duration (seconds) |
-| `THINK_TIME_MIN` | 1000 | Minimum think time (ms) |
-| `THINK_TIME_MAX` | 3000 | Maximum think time (ms) |
-
----
-
-## Success Criteria
-
-| Metric | Target | Description |
-|--------|--------|-------------|
-| **P95 Response Time** | ≤ 800ms | 95th percentile response time |
-| **Error Rate** | ≤ 1% | Percentage of failed requests |
-| **Throughput** | ≥ 10 RPS | Requests per second |
-
----
-
-## Troubleshooting
-
-### Authentication Failures
-- Check if user registration is succeeding (View Results Tree)
-- Verify `securityQuestionId: 1` in registration payload
-- Check if tokens are being extracted correctly from login response
-
-### Rate Limiting
-- Reduce thread count if receiving 429 errors
-- Increase think time between requests
-
-### Connection Timeouts
-- Verify target URL is accessible
-- Check network connectivity from runner
-
-### High Error Rates
-The preview server has limited capacity. This is expected behavior:
-- Reduce virtual users from 10 to 5
-- The "Add to Basket" endpoint has known issues under concurrent load
-
-### Debug Mode
-Enable View Results Tree listener in JMeter GUI for request/response inspection:
-```bash
-jmeter -t ./tests/juice_shop_load.jmx
-```
-
----
-
-## Data-Driven Testing
-
-### Dynamic User Registration
-
-Each virtual user thread dynamically registers a unique account:
-- **Email format**: `perf_{timestamp}_{threadId}@test.local`
-- **Password**: `TestPass123`
-- **Registration**: Once per thread via `OnceOnlyController`
-
-This approach avoids credential conflicts between concurrent test threads.
-
-### Parameterized Data
-
-CSV files provide test data:
-- [data/search_terms.csv](data/search_terms.csv) - Product search terms (apple, juice, banana, etc.)
-
-### Test Data Security
-
-All test accounts are **dynamically created** during test execution against the OWASP Juice Shop preview environment. No real credentials are stored or committed.
-
----
-
-## Dynamic Correlation
-
-The test plans extract and use dynamic values:
-
-| Variable | Extraction Method | Usage |
-|----------|------------------|-------|
-| **Unique Email** | Groovy JSR223 PreProcessor | Registration & Login |
-| **JWT Token** | JSON Extractor from login | Authorization header |
-| **Basket ID** | JSON Extractor from login | Add to basket API |
-| **Product ID** | Random (1-9) | Add to basket API |
-
-> **Conditional Execution:** Add to Basket only runs if login succeeds (`authToken != "TOKEN_NOT_FOUND"`)
-
----
-
-## Contributing
-
-1. Fork the repository
-2. Create feature branch: `git checkout -b feature/new-test`
-3. Make changes following existing patterns
-4. Test locally: `jmeter -n -t ./tests/juice_shop_load.jmx`
-5. Commit and push
-6. Open pull request
-
----
-
-## License
-
-This project is for educational and testing purposes. OWASP Juice Shop is licensed under MIT.
-
----
-
-## References
-
-- [OWASP Juice Shop](https://owasp.org/www-project-juice-shop/)
-- [Apache JMeter Documentation](https://jmeter.apache.org/usermanual/index.html)
-- [GitHub Actions Documentation](https://docs.github.com/en/actions)
-- [JMeter Best Practices](https://jmeter.apache.org/usermanual/best-practices.html)
-
----
-
-## Support
-
-For issues or questions:
-- Open an issue in [GitHub Issues](https://github.com/Trittton/jmeter-juice-shop-performance-testing/issues)
-- Review test plans in `tests/` folder
-- Check [JMeter Documentation](https://jmeter.apache.org/usermanual/index.html)
+- JMeter and the shop share one machine, so they compete for the processor. The numbers are good for comparing runs on the same machine, not for predicting a production server.
+- Juice Shop keeps its data in SQLite inside one Node.js process. A real shop would have other bottlenecks.
+- One minute shows no slow memory leaks. That would need a run of several hours.
